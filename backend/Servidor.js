@@ -42,6 +42,9 @@ const Enviar_App = (_Peticion, Respuesta) => Respuesta.sendFile(path.join(Carpet
 Aplicacion.get('/', (Peticion, Respuesta, Siguiente) => (Peticion.query.token || Peticion.query.cid ? Siguiente() : Respuesta.redirect('/login')), Enviar_App);
 Aplicacion.get(['/login', '/admin', '/verificar', '/invitado', '/registro', /^\/registro_[a-z0-9_]+\/?$/i], Enviar_App);
 
+// API pública para LMS (clave de institución) y su administración.
+Aplicacion.use('/api/v1', require('./Rutas_Api').Rutas);
+Aplicacion.use('/api/panel/integracion', require('./Rutas_Integracion'));
 Aplicacion.use('/api', Rutas_Sesion);
 Aplicacion.use('/api/publico', Rutas_Publicas);
 Aplicacion.use('/api/panel/plantillas', require('./Rutas_Plantillas').Rutas);
@@ -51,8 +54,17 @@ Aplicacion.use('/api/certificados', Requerir_Sesion, Requerir_Rol('admin'), Ruta
 Aplicacion.use('/api', (_Peticion, Respuesta) => Respuesta.status(404).json({ exito: false, mensaje: 'Ruta no encontrada.' }));
 
 // Errores de Express (JSON mal formado, archivo inválido de multer, etc.).
-Aplicacion.use((Error_Express, _Peticion, Respuesta, _Siguiente) => {
+Aplicacion.use((Error_Express, Peticion, Respuesta, _Siguiente) => {
   console.error('❌', Error_Express.message);
+  // La API v1 responde siempre con { exito, codigo, mensaje }.
+  if (Peticion.originalUrl.startsWith('/api/v1')) {
+    const Muy_Grande = Error_Express.type === 'entity.too.large';
+    return Respuesta.status(Muy_Grande ? 413 : 400).json({
+      exito: false,
+      codigo: Muy_Grande ? 'lote_muy_grande' : 'json_invalido',
+      mensaje: Muy_Grande ? 'El cuerpo de la petición es demasiado grande.' : 'El cuerpo no es JSON válido.',
+    });
+  }
   const Es_Subida = Error_Express.name === 'MulterError' || Error_Express.status === 400;
   const Mensaje = Error_Express.code === 'LIMIT_FILE_SIZE' ? 'El archivo supera el tamaño permitido (logo: 1 MB, plantilla: 15 MB).' : Error_Express.message;
   Respuesta.status(Es_Subida ? 400 : Error_Express.status || 500).json({ exito: false, mensaje: Mensaje || 'Error inesperado.' });
@@ -71,4 +83,6 @@ Aplicacion.listen(Puerto, async () => {
     else console.log(`${Marca} ${Modo.toUpperCase()}: no disponible → ${Red.error}`);
   }
   console.log(`Modo activo: ${Configuracion_Red.Obtener_Modo_Activo().toUpperCase()} (se cambia desde Configuración en el panel)\n`);
+  // Lotes que quedaron emitiendo, webhooks pendientes y vigilancia del gas.
+  require('./Emision_Lotes').Iniciar_Tareas();
 });

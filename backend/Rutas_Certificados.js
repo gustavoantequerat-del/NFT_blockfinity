@@ -9,6 +9,7 @@ const Base_Datos = require('./Base_Datos');
 const Blockchain = require('./Blockchain');
 const Configuracion_Red = require('./Configuracion_Red');
 const Emision = require('./Emision_Certificados');
+const Emision_Lotes = require('./Emision_Lotes');
 const { Obtener_Plantilla, Ruta_Plantilla_Existente } = require('./Rutas_Plantillas');
 
 const Rutas = express.Router();
@@ -158,6 +159,7 @@ Rutas.post('/masivo/emitir', async (Peticion, Respuesta) => {
   };
   Trabajos.set(Trabajo_Id, Trabajo);
   Respuesta.status(202).json({ exito: true, trabajo_id: Trabajo_Id });
+  if (Lote_Solicitado_Id) Emision_Lotes.Cambiar_Estado_Lote(Lote_Solicitado_Id, 'emitiendo');
 
   console.log(`\n⛓️ Emisión ${Trabajo_Id}: ${Certificados.length} certificado(s) en modo ${Red.Modo}`);
   try {
@@ -170,6 +172,7 @@ Rutas.post('/masivo/emitir', async (Peticion, Respuesta) => {
         institucion_id: Institucion_Id,
         pdf_cid: Detalle.pdf_cid,
         red: Red.Modo,
+        lote_solicitud_id: Lote_Solicitado_Id,
       };
       try {
         const Resultado = await Emision.Emitir_Certificado({
@@ -189,9 +192,7 @@ Rutas.post('/masivo/emitir', async (Peticion, Respuesta) => {
       }
     }
 
-    if (Lote_Solicitado_Id) {
-      Base_Datos.prepare("UPDATE lotes_solicitados SET estado = 'emitida' WHERE id = ?").run(Lote_Solicitado_Id);
-    }
+    if (Lote_Solicitado_Id) Emision_Lotes.Finalizar_Lote(Lote_Solicitado_Id);
     Trabajo.estado = 'completado';
     console.log(`✅ Emisión ${Trabajo_Id} completada`);
   } catch (Error_Trabajo) {

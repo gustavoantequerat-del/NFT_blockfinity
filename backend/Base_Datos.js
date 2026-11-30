@@ -120,6 +120,60 @@ Base_Datos.exec(`
     FOREIGN KEY (creado_por) REFERENCES usuarios(id)
   );
 
+  -- API de integración (ver Rutas_Api.js). Las claves se guardan como hash
+  -- SHA-256; el texto completo solo se muestra al crearlas.
+  CREATE TABLE IF NOT EXISTS api_claves (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    institucion_id  INTEGER NOT NULL,
+    entorno         TEXT NOT NULL,
+    prefijo         TEXT NOT NULL,
+    hash            TEXT NOT NULL UNIQUE,
+    creado_por      INTEGER,
+    creado_en       TEXT DEFAULT (datetime('now')),
+    ultimo_uso      TEXT,
+    revocada_en     TEXT,
+    FOREIGN KEY (institucion_id) REFERENCES instituciones(id)
+  );
+
+  CREATE TABLE IF NOT EXISTS api_webhooks (
+    institucion_id  INTEGER NOT NULL,
+    entorno         TEXT NOT NULL,
+    url             TEXT NOT NULL,
+    secreto         TEXT NOT NULL,
+    creado_en       TEXT DEFAULT (datetime('now')),
+    PRIMARY KEY (institucion_id, entorno),
+    FOREIGN KEY (institucion_id) REFERENCES instituciones(id)
+  );
+
+  -- Eventos de webhook pendientes de entregar (con reintentos).
+  CREATE TABLE IF NOT EXISTS webhook_eventos (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    id_evento        TEXT NOT NULL UNIQUE,
+    institucion_id   INTEGER NOT NULL,
+    entorno          TEXT NOT NULL,
+    tipo             TEXT NOT NULL,
+    cuerpo           TEXT NOT NULL,
+    intentos         INTEGER NOT NULL DEFAULT 0,
+    proximo_intento  TEXT DEFAULT (datetime('now')),
+    entregado_en     TEXT,
+    ultimo_error     TEXT,
+    creado_en        TEXT DEFAULT (datetime('now'))
+  );
+
+  -- Avisos para el administrador (gas, lotes rechazados por la API, etc.).
+  CREATE TABLE IF NOT EXISTS notificaciones (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    tipo            TEXT NOT NULL,
+    nivel           TEXT NOT NULL DEFAULT 'aviso',
+    institucion_id  INTEGER,
+    lote_id         INTEGER,
+    titulo          TEXT NOT NULL,
+    mensaje         TEXT NOT NULL,
+    datos_json      TEXT,
+    creado_en       TEXT DEFAULT (datetime('now')),
+    leida_en        TEXT
+  );
+
   -- Ajustes globales del sistema (por ahora solo el modo de red: test / main).
   CREATE TABLE IF NOT EXISTS configuracion (
     clave TEXT PRIMARY KEY,
@@ -157,6 +211,19 @@ const Migraciones = [
   'ALTER TABLE instituciones ADD COLUMN es_principal INTEGER NOT NULL DEFAULT 0',
   // Plantilla (tabla plantillas) con la que se emite cada lote.
   'ALTER TABLE lotes_solicitados ADD COLUMN plantilla_id INTEGER',
+  // API: activación y modo de confianza por institución.
+  'ALTER TABLE instituciones ADD COLUMN api_habilitada INTEGER NOT NULL DEFAULT 0',
+  "ALTER TABLE instituciones ADD COLUMN confianza TEXT NOT NULL DEFAULT 'seguimiento'",
+  // Lotes: origen (panel o api), idempotencia, emisión automática en el servidor.
+  "ALTER TABLE lotes_solicitados ADD COLUMN origen TEXT NOT NULL DEFAULT 'panel'",
+  'ALTER TABLE lotes_solicitados ADD COLUMN id_externo TEXT',
+  'ALTER TABLE lotes_solicitados ADD COLUMN huella TEXT',
+  'ALTER TABLE lotes_solicitados ADD COLUMN api_clave_id INTEGER',
+  'ALTER TABLE lotes_solicitados ADD COLUMN emision_auto INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE lotes_solicitados ADD COLUMN motivo TEXT',
+  'ALTER TABLE lotes_solicitados ADD COLUMN actualizado_en TEXT',
+  // Lote solicitado al que pertenece cada certificado emitido.
+  'ALTER TABLE emisiones ADD COLUMN lote_solicitud_id INTEGER',
 ];
 
 for (const Migracion of Migraciones) {
@@ -179,6 +246,10 @@ for (const Institucion of Base_Datos.prepare('SELECT id, nombre FROM institucion
   Base_Datos.prepare('UPDATE instituciones SET slug = ? WHERE id = ?').run(Slug, Institucion.id);
 }
 Base_Datos.exec('CREATE UNIQUE INDEX IF NOT EXISTS instituciones_slug ON instituciones(slug)');
+Base_Datos.exec(`
+  CREATE UNIQUE INDEX IF NOT EXISTS lotes_id_externo ON lotes_solicitados(institucion_id, red, id_externo) WHERE id_externo IS NOT NULL;
+  CREATE INDEX IF NOT EXISTS emisiones_lote_solicitud ON emisiones(lote_solicitud_id);
+`);
 
 // Institución principal: su registro está en /registro.
 if (!Base_Datos.prepare('SELECT id FROM instituciones WHERE es_principal = 1').get()) {

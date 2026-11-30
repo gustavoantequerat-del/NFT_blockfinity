@@ -152,8 +152,8 @@ function Guardar_Emision(Datos) {
   Base_Datos.prepare(`
     INSERT INTO emisiones
       (lote_id, nombre_alumno, wallet_alumno, token_id, tx_hash, explorer_url, token_uri, estado, error,
-       creado_por, institucion_id, pdf_cid, final_pdf_cid, final_pdf_url, qr_payload, red)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       creado_por, institucion_id, pdf_cid, final_pdf_cid, final_pdf_url, qr_payload, red, lote_solicitud_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     Datos.lote_id,
     Datos.nombre_alumno,
@@ -170,7 +170,8 @@ function Guardar_Emision(Datos) {
     Datos.final_pdf_cid ?? null,
     Datos.final_pdf_url ?? null,
     Datos.qr_payload ?? null,
-    Datos.red
+    Datos.red,
+    Datos.lote_solicitud_id ?? null
   );
 }
 

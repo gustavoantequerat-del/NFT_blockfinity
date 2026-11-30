@@ -12,11 +12,12 @@ const { Requerir_Sesion, Requerir_Rol } = require('./Autenticacion');
 const { Crear_Enlace_Recuperacion } = require('./Recuperacion');
 const { Obtener_Plantilla, Ruta_Plantilla_Existente, Borrar_Plantillas_De_Institucion } = require('./Rutas_Plantillas');
 const Correo = require('./Correo');
+const Emision_Lotes = require('./Emision_Lotes');
 const Marca = require('./Marca_Institucion');
 const bcrypt = require('bcryptjs');
 
 const Rutas = express.Router();
-const Precio_Por_Certificado = 0.77;
+const { Precio_Por_Certificado } = Emision_Lotes;
 
 fs.mkdirSync(Marca.Carpeta_Logos, { recursive: true });
 const Extensiones_Logo = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
@@ -334,11 +335,13 @@ Rutas.get('/lotes', Solo_Personal, (Peticion, Respuesta) => {
   const Filtro = Es_Admin(Peticion) ? '' : 'WHERE l.institucion_id = ?';
   const Consulta = Base_Datos.prepare(`
     SELECT l.id, l.institucion_id, l.nombre, l.plantilla_id, l.plantilla_nombre, l.cantidad, l.costo_usd, l.estado, l.red,
-           l.creado_en, l.resuelto_en, i.nombre AS institucion_nombre, i.etiqueta AS institucion_etiqueta, i.credito_usd
+           l.origen, l.id_externo, l.emision_auto, l.motivo, l.creado_en, l.resuelto_en,
+           i.nombre AS institucion_nombre, i.etiqueta AS institucion_etiqueta, i.credito_usd, i.confianza
     FROM lotes_solicitados l JOIN instituciones i ON i.id = l.institucion_id
     ${Filtro} ORDER BY l.creado_en DESC, l.id DESC
   `);
-  const Lotes = Es_Admin(Peticion) ? Consulta.all() : Consulta.all(Institucion_De(Peticion));
+  const Lotes = (Es_Admin(Peticion) ? Consulta.all() : Consulta.all(Institucion_De(Peticion)))
+    .map((Lote) => ({ ...Lote, emitiendo_ahora: Emision_Lotes.Emision_Pendiente(Lote.id) }));
   Respuesta.json({ exito: true, lotes: Lotes, precio_unitario: Precio_Por_Certificado });
 });
 
@@ -364,39 +367,30 @@ Rutas.post('/lotes', Solo_Personal, (Peticion, Respuesta) => {
 
   const Costo = Number((Estudiantes.length * Precio_Por_Certificado).toFixed(2));
   const Resultado = Base_Datos.prepare(`
-    INSERT INTO lotes_solicitados (institucion_id, nombre, plantilla_id, plantilla_nombre, estudiantes_json, cantidad, costo_usd, creado_por)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO lotes_solicitados (institucion_id, nombre, plantilla_id, plantilla_nombre, estudiantes_json, cantidad, costo_usd, creado_por, actualizado_en)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, datetime('now'))
   `).run(Institucion_Id, Nombre, Plantilla.id, Plantilla.nombre, JSON.stringify(Estudiantes), Estudiantes.length, Costo, Peticion.Usuario.id);
-  Respuesta.status(201).json({ exito: true, lote_id: Number(Resultado.lastInsertRowid) });
+  const Lote_Id = Number(Resultado.lastInsertRowid);
+  // Institución en "Confiar": se aprueba y emite sola si alcanzan Credits y gas.
+  Emision_Lotes.Procesar_Lote_Nuevo(Lote_Id).catch((Error_Proceso) => console.error(`❌ Lote ${Lote_Id}:`, Error_Proceso.message));
+  Respuesta.status(201).json({ exito: true, lote_id: Lote_Id });
 });
 
-// Aprobar descuenta el costo del crédito, salvo en modo test (pruebas sin costo).
+// Aprobar descuenta el costo en Credits, salvo en test (pruebas sin costo).
+// Los lotes de la API se emiten solos en el servidor al aprobarlos.
 Rutas.post('/lotes/:id/resolver', Solo_Admin, (Peticion, Respuesta) => {
-  const Aprobar = Peticion.body?.accion === 'aprobar';
-  if (!['aprobar', 'rechazar'].includes(Peticion.body?.accion)) return Respuesta.status(400).json({ exito: false, mensaje: 'Acción inválida.' });
+  const Accion = Peticion.body?.accion;
+  if (!['aprobar', 'rechazar'].includes(Accion)) return Respuesta.status(400).json({ exito: false, mensaje: 'Acción inválida.' });
   const Lote = Base_Datos.prepare("SELECT * FROM lotes_solicitados WHERE id = ? AND estado = 'pendiente'").get(Number(Peticion.params.id));
   if (!Lote) return Respuesta.status(404).json({ exito: false, mensaje: 'Lote pendiente no encontrado.' });
 
-  const Modo = Configuracion_Red.Obtener_Modo_Activo();
-  const Cobrar = Aprobar && Modo === 'main';
-  if (Cobrar) {
-    const Institucion = Base_Datos.prepare('SELECT credito_usd FROM instituciones WHERE id = ?').get(Lote.institucion_id);
-    if (Number(Institucion?.credito_usd) < Number(Lote.costo_usd)) {
-      return Respuesta.status(409).json({ exito: false, mensaje: 'La institución no tiene Credits suficientes.' });
-    }
+  if (Accion === 'rechazar') {
+    Emision_Lotes.Rechazar_Lote(Lote, Peticion.Usuario.id, String(Peticion.body?.motivo || '').trim() || null);
+    return Respuesta.json({ exito: true, cobrado: false });
   }
-
-  Base_Datos.exec('BEGIN');
-  try {
-    if (Cobrar) Base_Datos.prepare('UPDATE instituciones SET credito_usd = credito_usd - ? WHERE id = ?').run(Lote.costo_usd, Lote.institucion_id);
-    Base_Datos.prepare("UPDATE lotes_solicitados SET estado = ?, red = ?, resuelto_por = ?, resuelto_en = datetime('now') WHERE id = ?")
-      .run(Aprobar ? 'aprobada' : 'rechazada', Modo, Peticion.Usuario.id, Lote.id);
-    Base_Datos.exec('COMMIT');
-  } catch (Error_Lote) {
-    Base_Datos.exec('ROLLBACK');
-    return Respuesta.status(500).json({ exito: false, mensaje: Error_Lote.message });
-  }
-  Respuesta.json({ exito: true, cobrado: Cobrar });
+  const Resultado = Emision_Lotes.Aprobar_Lote(Lote, Peticion.Usuario.id);
+  if (!Resultado.exito) return Respuesta.status(409).json(Resultado);
+  Respuesta.json({ ...Resultado, emision_automatica: Lote.origen === 'api' || Boolean(Lote.emision_auto) });
 });
 
 // ---------- Vista del estudiante ----------

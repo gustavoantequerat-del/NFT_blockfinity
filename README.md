@@ -168,6 +168,34 @@ También se puede emitir sin lote: en el asistente se elige o sube la plantilla 
 
 ---
 
+## API para LMS (`/api/v1`)
+
+Un LMS (por ejemplo, el de Ada School) crea lotes con una llamada HTTPS en lugar de que la institución los envíe desde el panel. La guía para el equipo técnico de la institución está en el documento **"API de Certificados NFT · Guía de integración"**: endpoints, campos, estados, errores, webhooks y ejemplos.
+
+**Activarla para una institución** (admin → Instituciones → la institución → *API e integración*):
+
+1. Encender **API habilitada**.
+2. **Generar** la clave de prueba (`bf_test_…`, emite en la testnet y no descuenta Credits) y, cuando su integración funcione, la real (`bf_live_…`). Cada clave se muestra **una sola vez**; se guarda solo su hash. *Regenerar* o *Revocar* la invalidan al instante.
+3. Opcional: la URL de **webhook** de cada entorno (HTTPS). Al guardarla se muestra una vez el secreto de firma (`whsec_…`).
+4. Elegir cómo se aprueban sus lotes:
+   - **Hacer seguimiento** (por defecto): cada lote espera tu autorización en *Solicitudes de lotes*.
+   - **Confiar**: si la institución tiene Credits suficientes y la wallet emisora tiene gas, el lote se aprueba y se emite solo. Solo se puede activar si el gas de MAIN alcanza para `CONFIAR_MINIMO_CERTIFICADOS` certificados (20 por defecto). "Confiar" también aplica a los lotes que la institución envía desde su panel.
+
+**Cómo se comporta:**
+
+- Un lote con un solo estudiante inválido (nombre, correo, wallet o repetidos) se rechaza completo con `422` y el detalle por fila; no se crea nada y el admin recibe una notificación del intento para hablar con la institución.
+- El mismo `id_externo` con el mismo contenido devuelve el lote existente (reintento seguro); con otro contenido, `409`.
+- Los lotes de la API **se emiten en el servidor** al aprobarse (a mano o por "Confiar"), en la red de su clave, un certificado a la vez. Si el servidor se reinicia a mitad de la emisión, la retoma al arrancar sin repetir los ya entregados.
+- Antes de emitir se estima el gas necesario. Si no alcanza, la emisión no empieza: el lote queda aprobado con el motivo, el admin ve un **aviso grande en rojo** arriba de todas las pantallas y recibe un correo. Al recargar gas, *Emitir ahora* lo retoma.
+- Si algunos certificados fallan, el lote queda en *emitida parcial* y aparece **Reintentar fallidos**. Los Credits se cobran una sola vez, al aprobar.
+- Con la clave real, los estudiantes del lote se agregan a la lista de la institución y quedan vinculados a su cuenta si ya se registraron con ese correo.
+- Webhooks: eventos `lote.aprobado`, `lote.rechazado`, `lote.emitiendo`, `lote.emitido` y `lote.emitido_parcial`, firmados con HMAC-SHA256 (cabecera `Blockfinity-Firma: t=…,v1=…`) y reintentados a 1 min, 5 min, 30 min, 2 h, 6 h y 12 h.
+- Límites por clave: 60 peticiones por minuto, 20 lotes por día y 500 estudiantes por lote.
+
+**Notificaciones** (menú *Notificaciones*): gas insuficiente o bajo con instituciones en "Confiar", emisiones detenidas, lotes con certificados fallidos, intentos rechazados por la API y webhooks que no se pudieron entregar. Las críticas además se muestran como aviso grande y se envían por correo a los administradores (si el correo está configurado). Cada 30 minutos se revisa el gas de MAIN si hay instituciones en "Confiar".
+
+---
+
 ## API principal
 
 | Ruta | Acceso |
@@ -182,6 +210,8 @@ También se puede emitir sin lote: en el asistente se elige o sube la plantilla 
 | `GET /api/panel/correo/estado`, `POST /api/panel/correo/prueba` | admin |
 | `/api/panel/mis-certificados`, `/api/panel/mi-wallet` | estudiante |
 | `/api/certificados/*` (validar Excel, preparar, emitir, historial, emisión individual) | admin |
+| `/api/panel/integracion/*` (API, claves, webhooks y "Confiar" de cada institución; notificaciones; `POST /lotes/:id/emitir`) | admin |
+| `/api/v1/plantillas`, `/api/v1/lotes` (ver *API para LMS*) | clave de API de la institución |
 
 Las respuestas tienen la forma `{ exito, mensaje, … }`.
 
@@ -194,13 +224,15 @@ backend/
   Servidor.js              Express: estáticos, rutas y arranque
   Configuracion_Red.js     Credenciales _TEST/_MAIN y modo activo
   Emision_Certificados.js  PDF base → QR → PDF final → mint
+  Emision_Lotes.js         Aprobación automática, emisión de lotes en el servidor, gas y webhooks
+  Notificaciones.js        Avisos para el administrador
   Blockchain.js            Contrato: mint, consulta de tokens, cola de minteo
   Ipfs.js                  Pinata
   Plantilla_Pdf.js         Nombre, QR y vista previa del PDF
   Marca_Institucion.js     Ruta (slug), color y logo de cada institución
   Recuperacion.js          Enlaces de recuperación de contraseña
   Correo.js                Envío de correos (SMTP o Resend)
-  Rutas_*.js               Sesión, panel, plantillas, público y certificados
+  Rutas_*.js               Sesión, panel, plantillas, público, certificados, API v1 e integración
   uploads/logos/           Logos subidos (servidos en /Logos_Instituciones)
   uploads/plantillas/      Plantillas PDF guardadas y sus vistas previas
   Base_Datos.js            Esquema SQLite y migraciones

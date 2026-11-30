@@ -36,7 +36,7 @@ export function Es_Wallet_Valida(Wallet) {
 
 const Clases_Estado = {
   ok: ['activa', 'aprobada', 'emitida', 'nft_transferido', 'confirmado', 'valida', 'lista'],
-  aviso: ['pendiente', 'credito bajo', 'revisar_owner', 'revisar_token', 'revisar', 'estampando_qr', 'enviando', 'confirmando', 'en_cola'],
+  aviso: ['pendiente', 'emitiendo', 'emitida_parcial', 'credito bajo', 'revisar_owner', 'revisar_token', 'revisar', 'estampando_qr', 'enviando', 'confirmando', 'en_cola'],
 };
 const Textos_Estado = {
   nft_transferido: 'entregado',
@@ -46,6 +46,7 @@ const Textos_Estado = {
   estampando_qr: 'estampando QR',
   en_cola: 'en cola',
   credito_bajo: 'Credits bajos',
+  emitida_parcial: 'emitida parcial',
 };
 
 export function Etiqueta_Estado(Estado) {
