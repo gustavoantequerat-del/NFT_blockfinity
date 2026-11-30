@@ -11,11 +11,12 @@ import * as Registro_Estudiante from './Registro_Estudiante.js';
 import * as Camara_Qr from './Camara_Qr.js';
 import * as Invitado from './Invitado.js';
 import * as Plantillas from './Plantillas.js';
+import * as Integracion from './Integracion.js';
 import { Leer_Token } from './Api.js';
 import { Mostrar_Pantalla } from './Navegacion.js';
 import { Mostrar_Aviso } from './Utilidades.js';
 
-const Modulos = [Acceso, Red, Instituciones, Asistente_Emision, Panel_Institucion, Estudiante, Verificacion, Registro_Estudiante, Camara_Qr, Plantillas];
+const Modulos = [Acceso, Red, Instituciones, Asistente_Emision, Panel_Institucion, Estudiante, Verificacion, Registro_Estudiante, Camara_Qr, Plantillas, Integracion];
 const Acciones = Object.assign({ Alternar_Menu: () => document.body.classList.toggle('menu-abierto') }, ...Modulos.map((M) => M.Acciones || {}));
 const Formularios = Object.assign({}, ...Modulos.map((M) => M.Formularios || {}));
 const Archivos = Object.assign({}, ...Modulos.map((M) => M.Archivos || {}));

@@ -10,6 +10,7 @@ import { Mostrar_Vista, Mostrar_Pantalla, Pantalla_Inicio } from './Navegacion.j
 import { Cargar_Red } from './Red.js';
 import { Cargar_Instituciones } from './Instituciones.js';
 import { Aplicar_Marca } from './Marca.js';
+import { Iniciar_Avisos } from './Integracion.js';
 import { Datos_Formulario, Mostrar_Aviso, Por_Id } from './Utilidades.js';
 
 export function Portal_Actual() {
@@ -58,6 +59,7 @@ export async function Entrar_A_La_App(Pantalla) {
   Aplicar_Marca(Estado.Usuario.institucion);
   await Cargar_Red();
   if (['admin', 'viewer'].includes(Estado.Usuario.rol)) await Cargar_Instituciones();
+  if (Estado.Usuario.rol === 'admin') Iniciar_Avisos();
   document.title = `${Estado.Usuario.institucion?.nombre || 'Administración'} · Certificados NFT`;
   Mostrar_Pantalla(Pantalla || Pantalla_Inicio());
 }

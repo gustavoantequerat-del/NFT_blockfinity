@@ -4,6 +4,7 @@ import { Llamar_Api } from './Api.js';
 import { Estado, Institucion_Actual } from './Estado.js';
 import { Registrar_Pantalla, Mostrar_Pantalla } from './Navegacion.js';
 import { Pintar_Galeria_Plantillas, Enlace_Plantilla } from './Plantillas.js';
+import { Pintar_Integracion, Estado_Lote, Cargar_Notificaciones } from './Integracion.js';
 import {
   Por_Id, Poner_Texto, Escapar, Acortar, Creditos, Formatear_Fecha, Etiqueta_Estado,
   Enlaces_Emision, Fila_Vacia, Mostrar_Aviso, Datos_Formulario,
@@ -86,6 +87,7 @@ Registrar_Pantalla('institucion', {
     Por_Id('det-responsable').value = I.responsable_nombre || '';
     Por_Id('det-correo').value = I.admin_correo || '';
     Pintar_Galeria_Plantillas('det-plantillas', I.id).catch((Error_Galeria) => Mostrar_Aviso(Error_Galeria.message, true));
+    Pintar_Integracion(I.id).catch((Error_Integracion) => Mostrar_Aviso(Error_Integracion.message, true));
     const { emisiones: Emisiones } = await Llamar_Api(`/api/certificados/historial?institucion_id=${I.id}`);
     Por_Id('tabla-det-emisiones').innerHTML = Emisiones.map((E) => `
       <tr><td class="mono">${Formatear_Fecha(E.creado_en)}</td><td><b>${Escapar(E.nombre_alumno)}</b></td>
@@ -100,22 +102,39 @@ Registrar_Pantalla('solicitudes', {
   Al_Mostrar: async () => {
     const { lotes: Lotes } = await Llamar_Api('/api/panel/lotes');
     Por_Id('tabla-lotes-admin').innerHTML = Lotes.map((L) => {
+      const En_Servidor = L.origen === 'api' || L.emision_auto;
       let Acciones = '';
-      if (L.estado === 'pendiente') {
+      if (L.emitiendo_ahora || L.estado === 'emitiendo') {
+        Acciones = '<span class="cargando-chico"><span class="giro"></span> Emitiendo…</span>';
+      } else if (L.estado === 'pendiente') {
         Acciones = `<button class="boton boton--chico boton--primario" type="button" data-accion="Resolver_Lote" data-id="${L.id}" data-decision="aprobar">Autorizar</button>
           <button class="boton boton--chico" type="button" data-accion="Resolver_Lote" data-id="${L.id}" data-decision="rechazar">Rechazar</button>`;
       } else if (L.estado === 'aprobada') {
-        Acciones = `<button class="boton boton--chico boton--primario" type="button" data-accion="Emitir_Lote" data-id="${L.id}" data-institucion="${L.institucion_id}">Emitir</button>`;
+        Acciones = En_Servidor
+          ? `<button class="boton boton--chico boton--primario" type="button" data-accion="Emitir_En_Servidor" data-id="${L.id}">Emitir ahora</button>`
+          : `<button class="boton boton--chico boton--primario" type="button" data-accion="Emitir_Lote" data-id="${L.id}" data-institucion="${L.institucion_id}">Emitir</button>`;
+      } else if (L.estado === 'emitida_parcial') {
+        Acciones = `<button class="boton boton--chico boton--primario" type="button" data-accion="Emitir_En_Servidor" data-id="${L.id}">Reintentar fallidos</button>`;
       }
+      const Origen = L.origen === 'api'
+        ? `<span class="pastilla pastilla--api">API</span> <span class="mono">${Escapar(L.id_externo)}</span> · `
+        : '';
       return `<tr>
-        <td><b>${Escapar(L.institucion_nombre)}</b></td>
-        <td><b>${Escapar(L.nombre)}</b><small class="sub-celda">${L.cantidad} certificados · ${Enlace_Plantilla(L)} · ${Formatear_Fecha(L.creado_en)}</small></td>
+        <td><b>${Escapar(L.institucion_nombre)}</b>${L.confianza === 'confiar' ? '<small class="sub-celda">Confiar</small>' : ''}</td>
+        <td><b>${Escapar(L.nombre)}</b><small class="sub-celda">${Origen}${L.cantidad} certificados · ${Enlace_Plantilla(L)} · ${Formatear_Fecha(L.creado_en)}</small></td>
         <td class="mono derecha"><span class="credito">${Creditos(L.costo_usd)}</span></td>
         <td class="mono derecha"><span class="credito">${Creditos(L.credito_usd)}</span></td>
-        <td>${Etiqueta_Estado(L.estado)}${L.red ? ` <small class="sub-celda">${Escapar(L.red)}</small>` : ''}</td>
+        <td>${Estado_Lote(L)}</td>
         <td class="derecha">${Acciones}</td>
       </tr>`;
     }).join('') || Fila_Vacia(6, 'No hay solicitudes registradas.');
+    Cargar_Notificaciones().catch(() => {});
+    // Mientras haya lotes emitiéndose, la tabla se actualiza sola.
+    if (Lotes.some((L) => L.emitiendo_ahora || L.estado === 'emitiendo')) {
+      setTimeout(() => {
+        if (!document.querySelector('[data-pantalla="solicitudes"]').hidden) Mostrar_Pantalla('solicitudes');
+      }, 5000);
+    }
   },
 });
 
@@ -175,8 +194,14 @@ function Abrir_Institucion(Nodo) {
 }
 
 async function Resolver_Lote(Nodo) {
-  const Respuesta = await Llamar_Api(`/api/panel/lotes/${Nodo.dataset.id}/resolver`, { json: { accion: Nodo.dataset.decision } });
-  Mostrar_Aviso(Nodo.dataset.decision === 'aprobar' ? (Respuesta.cobrado ? 'Lote autorizado y Credits descontados.' : 'Lote autorizado (modo test: sin descontar Credits).') : 'Lote rechazado.');
+  let Motivo = null;
+  if (Nodo.dataset.decision === 'rechazar') {
+    Motivo = prompt('Motivo del rechazo (lo verá la institución o su LMS):', '');
+    if (Motivo === null) return;
+  }
+  const Respuesta = await Llamar_Api(`/api/panel/lotes/${Nodo.dataset.id}/resolver`, { json: { accion: Nodo.dataset.decision, motivo: Motivo } });
+  const Texto_Aprobado = Respuesta.cobrado ? 'Lote autorizado y Credits descontados.' : 'Lote autorizado (modo test: sin descontar Credits).';
+  Mostrar_Aviso(Nodo.dataset.decision === 'aprobar' ? `${Texto_Aprobado}${Respuesta.emision_automatica ? ' Se está emitiendo en el servidor.' : ''}` : 'Lote rechazado.');
   await Cargar_Instituciones();
   Mostrar_Pantalla('solicitudes');
 }
